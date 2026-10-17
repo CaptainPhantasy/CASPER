@@ -16,10 +16,24 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from datetime import timezone
+import jwt
 
 from core.terminal.pty_manager import PTYManager
 from core.terminal.websocket_handler import TerminalWebSocketHandler
 from core.terminal.command_proxy import CommandProxy
+from core.security_config import JWT_SECRET
+
+
+def terminal_test_token():
+    return jwt.encode(
+        {
+            "user_id": "test_user",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        JWT_SECRET,
+        algorithm="HS256",
+    )
 
 
 @dataclass
@@ -371,7 +385,7 @@ class TestWebSocketHandlerPerformance:
 
             # Test concurrent connection establishment
             async def establish_connection(ws, idx):
-                session_id = await handler.connect(ws)
+                session_id = await handler.connect(ws, terminal_test_token())
                 return session_id
 
             connect_start = time.perf_counter()
@@ -412,7 +426,7 @@ class TestWebSocketHandlerPerformance:
         with PerformanceBenchmark("Message Handling Performance") as bench:
             # Create a test session
             mock_ws = AsyncMock()
-            session_id = await handler.connect(mock_ws)
+            session_id = await handler.connect(mock_ws, terminal_test_token())
 
             # Test different message types
             message_types = [
@@ -469,7 +483,9 @@ class TestWebSocketHandlerPerformance:
             create_start = time.perf_counter()
             for i in range(50):
                 mock_ws = AsyncMock()
-                session_id = await handler.connect(mock_ws)
+                session_id = await handler.connect(
+                    mock_ws, terminal_test_token()
+                )
                 sessions.append(session_id)
                 mock_websockets.append(mock_ws)
             create_time = time.perf_counter() - create_start

@@ -16,6 +16,7 @@ from pathlib import Path
 from .pty_manager import PTYManager
 from .command_proxy import CommandProxy
 from .security import SecurityMiddleware, SecurityViolation, CommandRisk
+from core.security_config import JWT_SECRET
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ class TerminalWebSocketHandler:
         self.pty_manager = PTYManager()
         self.command_proxy = CommandProxy()
         self.security = SecurityMiddleware()
-        self.jwt_secret = jwt_secret or "casper-terminal-secret"  # Should be from env in production
+        self.jwt_secret = jwt_secret or JWT_SECRET
         self.sessions: Dict[str, TerminalSession] = {}
         self.active_connections: List[WebSocket] = []
 
@@ -133,21 +134,26 @@ class TerminalWebSocketHandler:
         Establish a secure WebSocket connection and create terminal session.
         """
         await websocket.accept()
-        self.active_connections.append(websocket)
+        if not token:
+            await websocket.send_json({
+                "type": "auth_error",
+                "message": "Authentication required",
+            })
+            await websocket.close(code=1008, reason="Authentication required")
+            raise ValueError("Authentication required")
 
-        # Authenticate user if token provided
-        user_id = None
-        if token:
-            try:
-                user_id = await self._authenticate_token(token)
-            except Exception as e:
-                await websocket.send_json({
-                    "type": "auth_error",
-                    "message": "Authentication failed",
-                    "details": str(e)
-                })
-                await websocket.close()
-                raise
+        try:
+            user_id = await self._authenticate_token(token)
+        except Exception as e:
+            await websocket.send_json({
+                "type": "auth_error",
+                "message": "Authentication failed",
+                "details": str(e)
+            })
+            await websocket.close()
+            raise
+
+        self.active_connections.append(websocket)
 
         # Create terminal session
         session_id = str(uuid4())

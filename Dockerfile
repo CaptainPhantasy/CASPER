@@ -2,11 +2,11 @@
 # Multi-stage build for production deployment
 
 # Stage 1: Frontend Build
-FROM node:18-alpine as frontend-builder
+FROM node:22-alpine as frontend-builder
 
 WORKDIR /app/dashboard
 COPY dashboard/package*.json ./
-RUN npm ci --only=production
+RUN npm ci
 
 COPY dashboard/ ./
 RUN npm run build
@@ -34,6 +34,7 @@ FROM python:3.11-slim
 # Install system dependencies for runtime
 RUN apt-get update && apt-get install -y \
     curl \
+    netcat-openbsd \
     && rm -rf /var/lib/apt/lists/*
 
 # Create non-root user
