@@ -4,7 +4,9 @@ Tests all security components including middleware, command validation, sandboxi
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import pytest
+import jwt
 from pathlib import Path
 from unittest.mock import Mock, AsyncMock, patch
 from uuid import uuid4
@@ -16,6 +18,18 @@ from core.terminal.security import (
 from core.terminal.websocket_handler import TerminalWebSocketHandler
 from core.terminal.command_proxy import CommandProxy
 from core.terminal.pty_manager import PTYManager
+from core.security_config import JWT_SECRET
+
+
+def terminal_test_token():
+    return jwt.encode(
+        {
+            "user_id": "test_user",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+        },
+        JWT_SECRET,
+        algorithm="HS256",
+    )
 
 
 class TestSecurityConfig:
@@ -191,16 +205,15 @@ class TestWebSocketSecurityHandler:
         self.mock_websocket = Mock()
         self.mock_websocket.accept = AsyncMock()
         self.mock_websocket.send_json = AsyncMock()
+        self.mock_websocket.close = AsyncMock()
 
     @pytest.mark.asyncio
     async def test_connection_without_token(self):
-        """Test connection establishment without authentication token."""
-        session_id = await self.handler.connect(self.mock_websocket)
+        """Test connection rejection without an authentication token."""
+        with pytest.raises(ValueError, match="Authentication required"):
+            await self.handler.connect(self.mock_websocket)
 
-        assert session_id in self.handler.sessions
-        session = self.handler.sessions[session_id]
-        assert session.user_id is None
-        assert session.is_active is True
+        assert self.handler.sessions == {}
 
     @pytest.mark.asyncio
     async def test_connection_with_invalid_token(self):
@@ -222,7 +235,9 @@ class TestWebSocketSecurityHandler:
     @pytest.mark.asyncio
     async def test_command_security_validation(self):
         """Test command security validation through WebSocket handler."""
-        session_id = await self.handler.connect(self.mock_websocket)
+        session_id = await self.handler.connect(
+            self.mock_websocket, terminal_test_token()
+        )
 
         # Test safe command
         message = {"type": "command", "command": "ls -la"}
@@ -238,7 +253,9 @@ class TestWebSocketSecurityHandler:
     @pytest.mark.asyncio
     async def test_session_cleanup(self):
         """Test proper session cleanup."""
-        session_id = await self.handler.connect(self.mock_websocket)
+        session_id = await self.handler.connect(
+            self.mock_websocket, terminal_test_token()
+        )
         assert session_id in self.handler.sessions
 
         await self.handler.disconnect(session_id)
@@ -378,7 +395,9 @@ class TestIntegratedSecurity:
         mock_websocket.send_json = AsyncMock()
 
         # Establish connection
-        session_id = await self.handler.connect(mock_websocket)
+        session_id = await self.handler.connect(
+            mock_websocket, terminal_test_token()
+        )
 
         # Attempt to execute a safe command
         message = {
